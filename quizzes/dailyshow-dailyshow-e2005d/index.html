@@ -176,11 +176,26 @@ function byId(id){ return DATA.words[id]; }
 function $(x){ return document.getElementById(x); }
 function esc(s){ return (s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
 
-/* ---------- 音频：base64 -> Blob URL 懒加载，缺音频回退浏览器语音 ---------- */
+/* ---------- 音频：Kokoro af_heart MP3 单实例移动端直连播放（严禁静默降级为系统机械语音） ---------- */
+var AUDIO_BASE = (function(){
+  try{
+    var p = window.location.pathname || '/';
+    if(!p.endsWith('/') && !/\.html?$/i.test(p)) p = p + '/';
+    return new URL(p, window.location.origin).href;
+  }catch(e){ return ''; }
+})();
+function resolveAudioUrl(u){
+  if(!u || u.indexOf('data:') === 0 || /^https?:\/\//i.test(u)) return u;
+  try{ return AUDIO_BASE ? new URL(u, AUDIO_BASE).href : u; }catch(e){ return u; }
+}
 function blobUrl(t){
   if(Object.prototype.hasOwnProperty.call(BLOB_MAP,t)) return BLOB_MAP[t];
   var d = AUDIO_MAP[t]; if(!d) return null;
-  if(typeof d === 'string' && d.indexOf('data:') !== 0){ BLOB_MAP[t] = d; return d; }
+  if(typeof d === 'string' && d.indexOf('data:') !== 0){
+    var resolved = resolveAudioUrl(d);
+    BLOB_MAP[t] = resolved;
+    return resolved;
+  }
   try{
     var b64 = d.split(',')[1]||''; var bin = atob(b64); var arr = new Uint8Array(bin.length);
     for(var i=0;i<bin.length;i++) arr[i]=bin.charCodeAt(i);
@@ -188,32 +203,77 @@ function blobUrl(t){
     return BLOB_MAP[t];
   }catch(e){ return null; }
 }
-var curAudio = null;
+var sharedAudio = new Audio();
+sharedAudio.preload = 'auto';
+sharedAudio.setAttribute('playsinline', '');
+sharedAudio.setAttribute('webkit-playsinline', '');
+var curAudio = sharedAudio;
+var audioPlaySeq = 0;
+var audioToastTimer = null;
+function showAudioToast(msg){
+  var el = document.getElementById('kokoro-audio-toast');
+  if(!el){
+    el = document.createElement('div');
+    el.id = 'kokoro-audio-toast';
+    el.style.cssText = 'position:fixed;left:50%;bottom:60px;transform:translateX(-50%);z-index:10000;'
+      + 'background:rgba(15,23,42,0.92);color:#fef08a;padding:8px 14px;border-radius:10px;'
+      + 'font-size:13px;max-width:88vw;text-align:center;box-shadow:0 6px 18px rgba(0,0,0,0.3);'
+      + 'pointer-events:none;transition:opacity .2s;';
+    document.body.appendChild(el);
+  }
+  el.textContent = msg;
+  el.style.opacity = '1';
+  if(audioToastTimer) clearTimeout(audioToastTimer);
+  audioToastTimer = setTimeout(function(){ el.style.opacity = '0'; }, 2600);
+}
 function play(text, rate){
   stopAudio();
   var u = blobUrl(text);
   if(u){
-    var a = new Audio(u);
-    if(rate) a.playbackRate = rate;
-    curAudio = a;
-    var p = a.play();
-    if(p && p.catch){ p.catch(function(){ fallbackSpeak(text); }); }
+    var seq = ++audioPlaySeq;
+    var targetRate = rate || 1.0;
+    try{
+      sharedAudio.onloadedmetadata = function(){
+        if(seq === audioPlaySeq){ try{ sharedAudio.playbackRate = targetRate; }catch(e){} }
+      };
+      sharedAudio.onerror = function(){
+        if(seq !== audioPlaySeq) return;
+        showAudioToast('⚠️ Kokoro 音频加载失败，请检查代理或重按 🔊');
+      };
+      if(sharedAudio.src !== u){
+        sharedAudio.src = u;
+      }else{
+        try{ sharedAudio.currentTime = 0; }catch(e){}
+      }
+      sharedAudio.playbackRate = targetRate;
+      curAudio = sharedAudio;
+      var p = sharedAudio.play();
+      if(p && p.catch){
+        p.catch(function(err){
+          if(seq !== audioPlaySeq) return;
+          if(err && err.name === 'AbortError') return;
+          if(err && err.name === 'NotAllowedError'){
+            showAudioToast('🔇 浏览器拦截自动播放，请轻点 🔊 听 Kokoro 真人发音');
+          }else{
+            showAudioToast('⚠️ 音频暂无法播放（' + (err && err.name ? err.name : '网络错误') + '），请重按 🔊');
+          }
+        });
+      }
+    }catch(e){
+      showAudioToast('⚠️ 音频播放异常，请重按 🔊');
+    }
     return;
   }
-  fallbackSpeak(text);
+  showAudioToast('ℹ️ 该词条暂无 Kokoro 音频');
 }
 function fallbackSpeak(text){
-  if(!window.speechSynthesis) return;
-  window.speechSynthesis.cancel();
-  var u = new SpeechSynthesisUtterance(text);
-  u.lang='en-US'; u.rate = 0.9;
-  var vs = window.speechSynthesis.getVoices()||[];
-  for(var i=0;i<vs.length;i++){ if(vs[i].lang && vs[i].lang.toLowerCase().indexOf('en-us')===0){ u.voice=vs[i]; break; } }
-  window.speechSynthesis.speak(u);
+  /* 禁用静默降级到系统机械语音，防止误以为用错 TTS 模型 */
+  showAudioToast('ℹ️ 该短句暂无 Kokoro 音频');
 }
 function stopAudio(){
-  if(curAudio){ try{ curAudio.pause(); }catch(e){} curAudio=null; }
-  if(window.speechSynthesis) window.speechSynthesis.cancel();
+  audioPlaySeq++;
+  try{ sharedAudio.pause(); sharedAudio.currentTime = 0; }catch(e){}
+  if(window.speechSynthesis){ try{ window.speechSynthesis.cancel(); }catch(e){} }
 }
 
 /* ---------- localStorage ---------- */
