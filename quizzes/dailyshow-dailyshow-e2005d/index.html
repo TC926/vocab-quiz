@@ -532,7 +532,7 @@ function next(){
     oh += '<button class="opt" id="opt'+i+'" onclick="answer('+i+')"><span class="k">'+(i+1)+'</span>'+esc(o.t)+'</button>';
   });
   $('opts').innerHTML = oh;
-  setTimeout(function(){ play(w.audio); }, 250);
+  play(w.audio);
 }
 
 /* ---------- 作答与完整释义卡 ---------- */
