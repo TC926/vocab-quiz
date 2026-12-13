@@ -1,0 +1,74 @@
+{
+  "album": "Daily Show：舒默退休与希尔顿龙虾吐槽",
+  "subtitle": "全英文双女声睡前精讲（慢速 0.80x + 原速 1.0x）",
+  "voices": "af_heart (领读/例句) + af_nicole (原速讲解)",
+  "word_count": 105,
+  "episodes": [
+    {
+      "slug": "ep01_politics_1",
+      "title": "第 1 集 · 政坛与议会（上）",
+      "word_count": 21,
+      "word_range": "#1–#21",
+      "duration": 689.8,
+      "size_mb": 5.26,
+      "mp3": "ep01_politics_1.mp3",
+      "srt": "ep01_politics_1.srt",
+      "cues": "ep01_politics_1.cues.json"
+    },
+    {
+      "slug": "ep02_politics_2",
+      "title": "第 2 集 · 政坛与司法（中）",
+      "word_count": 21,
+      "word_range": "#22–#42",
+      "duration": 679.2,
+      "size_mb": 5.18,
+      "mp3": "ep02_politics_2.mp3",
+      "srt": "ep02_politics_2.srt",
+      "cues": "ep02_politics_2.cues.json"
+    },
+    {
+      "slug": "ep03_hearing_tech",
+      "title": "第 3 集 · 听证与科技",
+      "word_count": 21,
+      "word_range": "#43–#63",
+      "duration": 676.74,
+      "size_mb": 5.16,
+      "mp3": "ep03_hearing_tech.mp3",
+      "srt": "ep03_hearing_tech.srt",
+      "cues": "ep03_hearing_tech.cues.json"
+    },
+    {
+      "slug": "ep04_whitehouse",
+      "title": "第 4 集 · 白宫与公共争议",
+      "word_count": 21,
+      "word_range": "#64–#84",
+      "duration": 710.63,
+      "size_mb": 5.42,
+      "mp3": "ep04_whitehouse.mp3",
+      "srt": "ep04_whitehouse.srt",
+      "cues": "ep04_whitehouse.cues.json"
+    },
+    {
+      "slug": "ep05_hilton_etiquette",
+      "title": "第 5 集 · 名媛风波与礼仪",
+      "word_count": 21,
+      "word_range": "#85–#105",
+      "duration": 696.95,
+      "size_mb": 5.32,
+      "mp3": "ep05_hilton_etiquette.mp3",
+      "srt": "ep05_hilton_etiquette.srt",
+      "cues": "ep05_hilton_etiquette.cues.json"
+    },
+    {
+      "slug": "ep00_full",
+      "title": "完整合集 · 全部 105 词",
+      "word_count": 105,
+      "word_range": "#1–#105",
+      "duration": 3450.93,
+      "size_mb": 26.33,
+      "mp3": "ep00_full.mp3",
+      "srt": "ep00_full.srt",
+      "cues": "ep00_full.cues.json"
+    }
+  ]
+}

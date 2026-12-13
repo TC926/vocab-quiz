@@ -1,0 +1,343 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0b0f17">
+<title>睡前纯听 · Daily Show 舒默退休与希尔顿龙虾吐槽</title>
+<style>
+  :root {
+    --bg: #0b0f17;
+    --card: #131926;
+    --card2: #1a2234;
+    --ink: #e6edf3;
+    --muted: #8b949e;
+    --accent: #58a6ff;
+    --accent-soft: rgba(88, 166, 255, 0.14);
+    --warm: #f0a868;
+    --line: #232d42;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; padding: 0; background: var(--bg); color: var(--ink);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Microsoft YaHei", sans-serif;
+    min-height: 100vh; }
+  .wrap { max-width: 720px; margin: 0 auto; padding: 14px 14px 120px; }
+  .topbar { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; gap: 8px; }
+  .back { color: var(--muted); text-decoration: none; font-size: 13px; padding: 6px 10px;
+    border-radius: 8px; background: var(--card); border: 1px solid var(--line); }
+  .back:hover { color: var(--ink); border-color: var(--accent); }
+  .pill-btn { background: var(--card); color: var(--muted); border: 1px solid var(--line);
+    border-radius: 8px; padding: 6px 10px; font-size: 12px; cursor: pointer; }
+  .pill-btn.active { color: var(--accent); border-color: var(--accent); background: var(--accent-soft); }
+
+  h1 { font-size: 19px; margin: 4px 0 4px; line-height: 1.35; }
+  .sub { font-size: 12px; color: var(--muted); margin: 0 0 14px; line-height: 1.5; }
+
+  .ep-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-bottom: 14px; }
+  @media (max-width: 480px) { .ep-list { grid-template-columns: 1fr; } }
+  .ep-btn { text-align: left; background: var(--card); border: 1px solid var(--line); border-radius: 12px;
+    padding: 10px 12px; color: var(--ink); cursor: pointer; transition: border-color .15s, background .15s; }
+  .ep-btn:hover { border-color: var(--accent); }
+  .ep-btn.active { border-color: var(--accent); background: var(--card2); box-shadow: 0 0 0 1px var(--accent) inset; }
+  .ep-title { font-size: 14px; font-weight: 600; margin-bottom: 3px; }
+  .ep-meta { font-size: 11px; color: var(--muted); }
+
+  .controls-card { background: var(--card); border: 1px solid var(--line); border-radius: 14px;
+    padding: 12px 14px; margin-bottom: 14px; position: sticky; top: 8px; z-index: 20;
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45); }
+  .now-row { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+  .now-word { font-size: 17px; font-weight: 700; color: var(--warm); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .now-ep { font-size: 11px; color: var(--muted); flex-shrink: 0; }
+  audio { width: 100%; height: 40px; border-radius: 8px; filter: invert(0.92) hue-rotate(180deg); opacity: 0.92; }
+
+  .bar-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 10px; }
+  .bar-label { font-size: 11px; color: var(--muted); margin-right: 2px; }
+  .chip { background: var(--card2); border: 1px solid var(--line); color: var(--muted);
+    font-size: 11px; padding: 4px 8px; border-radius: 999px; cursor: pointer; }
+  .chip.active { color: var(--accent); border-color: var(--accent); background: var(--accent-soft); }
+  .timer-status { font-size: 11px; color: var(--warm); margin-left: auto; font-variant-numeric: tabular-nums; }
+
+  .dl-row { display: flex; gap: 10px; margin-top: 8px; font-size: 11px; }
+  .dl-row a { color: var(--muted); text-decoration: none; }
+  .dl-row a:hover { color: var(--accent); text-decoration: underline; }
+
+  .cues { display: flex; flex-direction: column; gap: 6px; }
+  .cue { padding: 10px 12px; border-radius: 10px; border: 1px solid transparent; cursor: pointer;
+    transition: background .15s, border-color .15s, opacity .15s; opacity: 0.72; }
+  .cue:hover { background: var(--card); opacity: 0.95; }
+  .cue.active { background: var(--card2); border-color: var(--accent); opacity: 1; }
+  .cue.kind-headword { margin-top: 10px; border-left: 3px solid var(--warm); padding-left: 11px; }
+  .cue.kind-headword .en { font-size: 17px; font-weight: 700; color: var(--warm); }
+  .cue.kind-recap .en { font-size: 14px; font-weight: 600; color: var(--muted); }
+  .cue.kind-example .en { font-size: 15px; color: var(--ink); font-weight: 500; }
+  .cue.kind-explain .en, .cue.kind-anchor .en { font-size: 14px; color: #c9d1d9; line-height: 1.55; }
+  .cue .zh { font-size: 12.5px; color: var(--muted); margin-top: 4px; line-height: 1.45; }
+  .cue .ts { font-size: 10px; color: #6e7681; float: right; margin-left: 8px; font-variant-numeric: tabular-nums; }
+  body.hide-zh .cue .zh { display: none; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="topbar">
+    <a class="back" href="../../">← 返回词汇站首页</a>
+    <div style="display:flex;gap:6px;">
+      <button id="btnZh" class="pill-btn active" type="button">中文兜底：开</button>
+      <button id="btnAutoScroll" class="pill-btn active" type="button">自动滚动：开</button>
+    </div>
+  </div>
+
+  <h1 id="albumTitle">🌙 睡前纯听词汇精讲</h1>
+  <p id="albumSub" class="sub">加载专辑信息中…</p>
+
+  <div id="epList" class="ep-list"></div>
+
+  <div class="controls-card">
+    <div class="now-row">
+      <div id="nowWord" class="now-word">点击下方播放开始</div>
+      <div id="nowEp" class="now-ep"></div>
+    </div>
+    <audio id="player" controls preload="metadata"></audio>
+    <div class="bar-row">
+      <span class="bar-label">睡前定时</span>
+      <button class="chip active" data-timer="0" type="button">关</button>
+      <button class="chip" data-timer="10" type="button">10分</button>
+      <button class="chip" data-timer="15" type="button">15分</button>
+      <button class="chip" data-timer="20" type="button">20分</button>
+      <button class="chip" data-timer="30" type="button">30分</button>
+      <button class="chip" data-timer="ep" type="button">本集完</button>
+      <span id="timerStatus" class="timer-status"></span>
+    </div>
+    <div class="bar-row">
+      <span class="bar-label">全局微调</span>
+      <button class="chip" data-rate="0.9" type="button">0.9x</button>
+      <button class="chip active" data-rate="1" type="button">1.0x</button>
+      <button class="chip" data-rate="1.1" type="button">1.1x</button>
+      <div class="dl-row" style="margin-top:0;margin-left:auto;">
+        <a id="dlMp3" href="#" download>下载 MP3</a>
+        <a id="dlSrt" href="#" download>下载 SRT</a>
+      </div>
+    </div>
+  </div>
+
+  <div id="cues" class="cues"></div>
+</div>
+
+<script>
+const STORE_KEY = "sleep_audio_state:" + location.pathname;
+const player = document.getElementById("player");
+const epListEl = document.getElementById("epList");
+const cuesEl = document.getElementById("cues");
+const nowWordEl = document.getElementById("nowWord");
+const nowEpEl = document.getElementById("nowEp");
+const timerStatusEl = document.getElementById("timerStatus");
+const btnZh = document.getElementById("btnZh");
+const btnAutoScroll = document.getElementById("btnAutoScroll");
+const dlMp3 = document.getElementById("dlMp3");
+const dlSrt = document.getElementById("dlSrt");
+
+let manifest = null;
+let curEpIdx = 0;
+let curCues = [];
+let activeCueIdx = -1;
+let autoScroll = true;
+let sleepMode = "0"; // "0", "ep", or minutes
+let sleepEndAt = 0;
+let sleepTick = null;
+let stopAfterEp = false;
+let lastSavedAt = 0;
+
+function loadState() {
+  try { return JSON.parse(localStorage.getItem(STORE_KEY) || "{}"); } catch { return {}; }
+}
+function saveState(patch) {
+  const s = Object.assign(loadState(), patch);
+  try { localStorage.setItem(STORE_KEY, JSON.stringify(s)); } catch {}
+}
+function fmtMinSec(sec) {
+  const s = Math.max(0, Math.floor(sec));
+  const m = Math.floor(s / 60), r = s % 60;
+  return `${String(m).padStart(2, "0")}:${String(r).padStart(2, "0")}`;
+}
+
+btnZh.onclick = () => {
+  const hidden = document.body.classList.toggle("hide-zh");
+  btnZh.classList.toggle("active", !hidden);
+  btnZh.textContent = hidden ? "中文兜底：关" : "中文兜底：开";
+};
+btnAutoScroll.onclick = () => {
+  autoScroll = !autoScroll;
+  btnAutoScroll.classList.toggle("active", autoScroll);
+  btnAutoScroll.textContent = autoScroll ? "自动滚动：开" : "自动滚动：关";
+};
+
+document.querySelectorAll("[data-rate]").forEach(btn => {
+  btn.onclick = () => {
+    const r = parseFloat(btn.dataset.rate);
+    player.playbackRate = r;
+    document.querySelectorAll("[data-rate]").forEach(b => b.classList.toggle("active", b === btn));
+  };
+});
+
+function setSleepTimer(mode) {
+  sleepMode = String(mode);
+  clearInterval(sleepTick);
+  sleepTick = null;
+  stopAfterEp = false;
+  sleepEndAt = 0;
+  player.volume = 1;
+  document.querySelectorAll("[data-timer]").forEach(b => b.classList.toggle("active", b.dataset.timer === sleepMode));
+  if (sleepMode === "0") {
+    timerStatusEl.textContent = "";
+    return;
+  }
+  if (sleepMode === "ep") {
+    stopAfterEp = true;
+    timerStatusEl.textContent = "本集播完后自动停止";
+    return;
+  }
+  const mins = parseInt(sleepMode, 10);
+  sleepEndAt = Date.now() + mins * 60 * 1000;
+  sleepTick = setInterval(() => {
+    const rem = (sleepEndAt - Date.now()) / 1000;
+    if (rem <= 0) {
+      player.pause();
+      player.volume = 1;
+      setSleepTimer("0");
+      timerStatusEl.textContent = "已定时暂停，晚安";
+      return;
+    }
+    if (rem <= 5) {
+      player.volume = Math.max(0.05, rem / 5);
+    }
+    timerStatusEl.textContent = "剩余 " + fmtMinSec(rem);
+  }, 500);
+}
+document.querySelectorAll("[data-timer]").forEach(btn => {
+  btn.onclick = () => setSleepTimer(btn.dataset.timer);
+});
+
+async function selectEpisode(idx, autoplay = false, seekSec = 0) {
+  curEpIdx = idx;
+  const ep = manifest.episodes[idx];
+  document.querySelectorAll(".ep-btn").forEach((b, i) => b.classList.toggle("active", i === idx));
+  nowEpEl.textContent = ep.title;
+  dlMp3.href = ep.mp3;
+  dlSrt.href = ep.srt;
+  player.src = ep.mp3;
+  if (seekSec > 0) {
+    player.addEventListener("loadedmetadata", () => {
+      if (seekSec < player.duration - 2) player.currentTime = seekSec;
+    }, { once: true });
+  }
+  activeCueIdx = -1;
+  cuesEl.innerHTML = `<div style="color:var(--muted);font-size:13px;padding:12px;">加载同步字幕…</div>`;
+  const resp = await fetch(ep.cues);
+  curCues = await resp.json();
+  renderCues();
+  updateMediaSession(ep.title, manifest.album);
+  saveState({ epIdx: idx, time: seekSec });
+  if (autoplay) player.play().catch(() => {});
+}
+
+function renderCues() {
+  const frag = document.createDocumentFragment();
+  curCues.forEach((c, i) => {
+    const div = document.createElement("div");
+    div.className = `cue kind-${c.kind}`;
+    div.dataset.idx = i;
+    const prefix = c.kind === "headword" ? `#${c.word_idx} · ` : "";
+    div.innerHTML = `<span class="ts">${fmtMinSec(c.start)}</span><div class="en">${prefix}${escapeHtml(c.en)}</div>` +
+      (c.zh ? `<div class="zh">${escapeHtml(c.zh)}</div>` : "");
+    div.onclick = () => {
+      player.currentTime = c.start;
+      player.play().catch(() => {});
+    };
+    frag.appendChild(div);
+  });
+  cuesEl.innerHTML = "";
+  cuesEl.appendChild(frag);
+}
+
+function escapeHtml(s) {
+  return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
+function updateMediaSession(title, artist) {
+  if (!("mediaSession" in navigator)) return;
+  navigator.mediaSession.metadata = new MediaMetadata({ title, artist, album: manifest.album });
+  navigator.mediaSession.setActionHandler("previoustrack", () => {
+    if (curEpIdx > 0) selectEpisode(curEpIdx - 1, true, 0);
+  });
+  navigator.mediaSession.setActionHandler("nexttrack", () => {
+    if (curEpIdx + 1 < manifest.episodes.length) selectEpisode(curEpIdx + 1, true, 0);
+  });
+}
+
+player.addEventListener("timeupdate", () => {
+  const t = player.currentTime;
+  if (Math.abs(t - lastSavedAt) >= 2) {
+    lastSavedAt = t;
+    saveState({ epIdx: curEpIdx, time: Math.floor(t) });
+  }
+  // Find active cue
+  let found = -1;
+  for (let i = 0; i < curCues.length; i++) {
+    if (t >= curCues[i].start && t <= curCues[i].end + 0.55) {
+      found = i;
+      break;
+    }
+  }
+  if (found !== -1 && found !== activeCueIdx) {
+    if (activeCueIdx >= 0 && cuesEl.children[activeCueIdx]) {
+      cuesEl.children[activeCueIdx].classList.remove("active");
+    }
+    activeCueIdx = found;
+    const el = cuesEl.children[found];
+    if (el) {
+      el.classList.add("active");
+      const c = curCues[found];
+      nowWordEl.textContent = `#${c.word_idx} ${c.headword}`;
+      if (c.kind === "headword") {
+        updateMediaSession(`#${c.word_idx} ${c.headword}`, manifest.episodes[curEpIdx].title);
+      }
+      if (autoScroll) {
+        el.scrollIntoView({ behavior: "smooth", block: "center" });
+      }
+    }
+  }
+});
+
+player.addEventListener("ended", () => {
+  if (stopAfterEp) {
+    setSleepTimer("0");
+    timerStatusEl.textContent = "本集已播完，晚安";
+    return;
+  }
+  // Auto-advance through themed episodes 0..4, don't jump into full compilation automatically
+  if (curEpIdx + 1 < manifest.episodes.length - 1) {
+    selectEpisode(curEpIdx + 1, true, 0);
+  }
+});
+
+(async () => {
+  const resp = await fetch("manifest.json");
+  manifest = await resp.json();
+  document.getElementById("albumTitle").textContent = "🌙 " + manifest.album;
+  document.getElementById("albumSub").textContent = `${manifest.subtitle} · ${manifest.voices} · 共 ${manifest.word_count} 词`;
+  epListEl.innerHTML = "";
+  manifest.episodes.forEach((ep, i) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "ep-btn";
+    b.innerHTML = `<div class="ep-title">${escapeHtml(ep.title)}</div>` +
+      `<div class="ep-meta">${ep.word_range}（${ep.word_count} 词）· ${Math.round(ep.duration / 60)} 分钟 · ${ep.size_mb} MB</div>`;
+    b.onclick = () => selectEpisode(i, true, 0);
+    epListEl.appendChild(b);
+  });
+  const saved = loadState();
+  const initIdx = (typeof saved.epIdx === "number" && saved.epIdx < manifest.episodes.length) ? saved.epIdx : 0;
+  await selectEpisode(initIdx, false, saved.time || 0);
+})();
+</script>
+</body>
+</html>
