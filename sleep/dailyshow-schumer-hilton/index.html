@@ -22,7 +22,7 @@
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Microsoft YaHei", sans-serif;
     min-height: 100vh; }
   .wrap { max-width: 720px; margin: 0 auto; padding: 14px 14px 120px; }
-  .topbar { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; gap: 8px; }
+  .topbar { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; gap: 8px; flex-wrap: wrap; }
   .back { color: var(--muted); text-decoration: none; font-size: 13px; padding: 6px 10px;
     border-radius: 8px; background: var(--card); border: 1px solid var(--line); }
   .back:hover { color: var(--ink); border-color: var(--accent); }
@@ -80,7 +80,8 @@
 <div class="wrap">
   <div class="topbar">
     <a class="back" href="../../">← 返回词汇站首页</a>
-    <div style="display:flex;gap:6px;">
+    <div style="display:flex;gap:6px;flex-wrap:wrap;">
+      <button id="btnAutoNext" class="pill-btn active" type="button">连续播下集：开</button>
       <button id="btnZh" class="pill-btn active" type="button">中文兜底：开</button>
       <button id="btnAutoScroll" class="pill-btn active" type="button">自动滚动：开</button>
     </div>
@@ -96,7 +97,7 @@
       <div id="nowWord" class="now-word">点击下方播放开始</div>
       <div id="nowEp" class="now-ep"></div>
     </div>
-    <audio id="player" controls preload="metadata"></audio>
+    <audio id="player" controls preload="auto" playsinline webkit-playsinline></audio>
     <div class="bar-row">
       <span class="bar-label">睡前定时</span>
       <button class="chip active" data-timer="0" type="button">关</button>
@@ -130,6 +131,7 @@ const cuesEl = document.getElementById("cues");
 const nowWordEl = document.getElementById("nowWord");
 const nowEpEl = document.getElementById("nowEp");
 const timerStatusEl = document.getElementById("timerStatus");
+const btnAutoNext = document.getElementById("btnAutoNext");
 const btnZh = document.getElementById("btnZh");
 const btnAutoScroll = document.getElementById("btnAutoScroll");
 const dlMp3 = document.getElementById("dlMp3");
@@ -138,13 +140,17 @@ const dlSrt = document.getElementById("dlSrt");
 let manifest = null;
 let curEpIdx = 0;
 let curCues = [];
+let cueCache = {};
 let activeCueIdx = -1;
+let autoNext = true;
 let autoScroll = true;
-let sleepMode = "0"; // "0", "ep", or minutes
+let targetRate = 1.0;
+let sleepMode = "0";
 let sleepEndAt = 0;
 let sleepTick = null;
 let stopAfterEp = false;
 let lastSavedAt = 0;
+let cueLoadSeq = 0;
 
 function loadState() {
   try { return JSON.parse(localStorage.getItem(STORE_KEY) || "{}"); } catch { return {}; }
@@ -158,7 +164,15 @@ function fmtMinSec(sec) {
   const m = Math.floor(s / 60), r = s % 60;
   return `${String(m).padStart(2, "0")}:${String(r).padStart(2, "0")}`;
 }
+function escapeHtml(s) {
+  return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
 
+btnAutoNext.onclick = () => {
+  autoNext = !autoNext;
+  btnAutoNext.classList.toggle("active", autoNext);
+  btnAutoNext.textContent = autoNext ? "连续播下集：开" : "连续播下集：关";
+};
 btnZh.onclick = () => {
   const hidden = document.body.classList.toggle("hide-zh");
   btnZh.classList.toggle("active", !hidden);
@@ -172,9 +186,10 @@ btnAutoScroll.onclick = () => {
 
 document.querySelectorAll("[data-rate]").forEach(btn => {
   btn.onclick = () => {
-    const r = parseFloat(btn.dataset.rate);
-    player.playbackRate = r;
+    targetRate = parseFloat(btn.dataset.rate);
+    player.playbackRate = targetRate;
     document.querySelectorAll("[data-rate]").forEach(b => b.classList.toggle("active", b === btn));
+    syncPositionState();
   };
 });
 
@@ -206,9 +221,7 @@ function setSleepTimer(mode) {
       timerStatusEl.textContent = "已定时暂停，晚安";
       return;
     }
-    if (rem <= 5) {
-      player.volume = Math.max(0.05, rem / 5);
-    }
+    if (rem <= 5) player.volume = Math.max(0.05, rem / 5);
     timerStatusEl.textContent = "剩余 " + fmtMinSec(rem);
   }, 500);
 }
@@ -216,27 +229,154 @@ document.querySelectorAll("[data-timer]").forEach(btn => {
   btn.onclick = () => setSleepTimer(btn.dataset.timer);
 });
 
-async function selectEpisode(idx, autoplay = false, seekSec = 0) {
+/* ---------- 完整蓝牙耳机 / 锁屏 MediaSession 绑定（只注册一次，避免重建破坏句柄） ---------- */
+function syncPositionState() {
+  if (!("mediaSession" in navigator) || !navigator.mediaSession.setPositionState) return;
+  if (!isFinite(player.duration) || player.duration <= 0) return;
+  try {
+    navigator.mediaSession.setPositionState({
+      duration: player.duration,
+      playbackRate: player.playbackRate || 1.0,
+      position: Math.min(player.currentTime || 0, player.duration),
+    });
+  } catch {}
+}
+
+function setEpisodeMetadata(ep) {
+  if (!("mediaSession" in navigator)) return;
+  try {
+    navigator.mediaSession.metadata = new MediaMetadata({
+      title: ep.title,
+      artist: manifest.album,
+      album: manifest.subtitle || "睡前纯听词汇精讲",
+    });
+  } catch {}
+}
+
+function initMediaSessionHandlers() {
+  if (!("mediaSession" in navigator)) return;
+  const safeSet = (action, fn) => {
+    try { navigator.mediaSession.setActionHandler(action, fn); } catch {}
+  };
+  safeSet("play", () => {
+    const p = player.play();
+    if (p && p.catch) p.catch(() => {});
+    try { navigator.mediaSession.playbackState = "playing"; } catch {}
+  });
+  safeSet("pause", () => {
+    player.pause();
+    try { navigator.mediaSession.playbackState = "paused"; } catch {}
+  });
+  safeSet("stop", () => {
+    player.pause();
+    try { navigator.mediaSession.playbackState = "none"; } catch {}
+  });
+  safeSet("seekbackward", (d) => {
+    const step = (d && d.seekOffset) || 15;
+    player.currentTime = Math.max(0, player.currentTime - step);
+    syncPositionState();
+  });
+  safeSet("seekforward", (d) => {
+    const step = (d && d.seekOffset) || 15;
+    player.currentTime = Math.min(player.duration || player.currentTime + step, player.currentTime + step);
+    syncPositionState();
+  });
+  safeSet("seekto", (d) => {
+    if (d && typeof d.seekTime === "number") {
+      player.currentTime = d.seekTime;
+      syncPositionState();
+    }
+  });
+  safeSet("previoustrack", () => {
+    if (manifest && curEpIdx > 0) selectEpisode(curEpIdx - 1, true, 0);
+  });
+  safeSet("nexttrack", () => {
+    if (manifest && curEpIdx + 1 < manifest.episodes.length) selectEpisode(curEpIdx + 1, true, 0);
+  });
+}
+
+player.addEventListener("play", () => {
+  if ("mediaSession" in navigator) {
+    try { navigator.mediaSession.playbackState = "playing"; } catch {}
+    syncPositionState();
+  }
+});
+player.addEventListener("playing", () => {
+  player.playbackRate = targetRate;
+  if ("mediaSession" in navigator) {
+    try { navigator.mediaSession.playbackState = "playing"; } catch {}
+    syncPositionState();
+  }
+});
+player.addEventListener("pause", () => {
+  if ("mediaSession" in navigator) {
+    try { navigator.mediaSession.playbackState = "paused"; } catch {}
+    syncPositionState();
+  }
+});
+player.addEventListener("loadedmetadata", () => {
+  player.playbackRate = targetRate;
+  syncPositionState();
+});
+
+/* ---------- 同步启动下一集音频（绝不在 play() 前 await fetch，保住锁屏后台播放权） ---------- */
+function loadCuesAsync(ep, seq) {
+  if (cueCache[ep.cues]) {
+    if (seq === cueLoadSeq) {
+      curCues = cueCache[ep.cues];
+      renderCues();
+    }
+    return;
+  }
+  cuesEl.innerHTML = `<div style="color:var(--muted);font-size:13px;padding:12px;">加载同步字幕…</div>`;
+  fetch(ep.cues).then(r => r.json()).then(data => {
+    cueCache[ep.cues] = data;
+    if (seq === cueLoadSeq) {
+      curCues = data;
+      renderCues();
+    }
+  }).catch(() => {});
+}
+
+function prefetchNextCues(idx) {
+  if (!manifest) return;
+  const nextEp = manifest.episodes[idx + 1];
+  if (nextEp && !cueCache[nextEp.cues]) {
+    fetch(nextEp.cues).then(r => r.json()).then(d => { cueCache[nextEp.cues] = d; }).catch(() => {});
+  }
+}
+
+function selectEpisode(idx, autoplay = false, seekSec = 0) {
   curEpIdx = idx;
   const ep = manifest.episodes[idx];
   document.querySelectorAll(".ep-btn").forEach((b, i) => b.classList.toggle("active", i === idx));
   nowEpEl.textContent = ep.title;
   dlMp3.href = ep.mp3;
   dlSrt.href = ep.srt;
+
+  // 1) 同步设置音轨并立刻触发 play()，不等待任何网络字幕请求
   player.src = ep.mp3;
+  player.playbackRate = targetRate;
   if (seekSec > 0) {
     player.addEventListener("loadedmetadata", () => {
-      if (seekSec < player.duration - 2) player.currentTime = seekSec;
+      if (isFinite(player.duration) && seekSec < player.duration - 2) {
+        player.currentTime = seekSec;
+      }
+      player.playbackRate = targetRate;
     }, { once: true });
   }
+  setEpisodeMetadata(ep);
+  if (autoplay) {
+    const p = player.play();
+    if (p && p.catch) p.catch(() => {});
+  }
+
+  // 2) 后台异步加载当前集与下一集字幕
   activeCueIdx = -1;
-  cuesEl.innerHTML = `<div style="color:var(--muted);font-size:13px;padding:12px;">加载同步字幕…</div>`;
-  const resp = await fetch(ep.cues);
-  curCues = await resp.json();
-  renderCues();
-  updateMediaSession(ep.title, manifest.album);
+  const seq = ++cueLoadSeq;
+  loadCuesAsync(ep, seq);
+  prefetchNextCues(idx);
   saveState({ epIdx: idx, time: seekSec });
-  if (autoplay) player.play().catch(() => {});
 }
 
 function renderCues() {
@@ -250,27 +390,13 @@ function renderCues() {
       (c.zh ? `<div class="zh">${escapeHtml(c.zh)}</div>` : "");
     div.onclick = () => {
       player.currentTime = c.start;
-      player.play().catch(() => {});
+      const p = player.play();
+      if (p && p.catch) p.catch(() => {});
     };
     frag.appendChild(div);
   });
   cuesEl.innerHTML = "";
   cuesEl.appendChild(frag);
-}
-
-function escapeHtml(s) {
-  return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-}
-
-function updateMediaSession(title, artist) {
-  if (!("mediaSession" in navigator)) return;
-  navigator.mediaSession.metadata = new MediaMetadata({ title, artist, album: manifest.album });
-  navigator.mediaSession.setActionHandler("previoustrack", () => {
-    if (curEpIdx > 0) selectEpisode(curEpIdx - 1, true, 0);
-  });
-  navigator.mediaSession.setActionHandler("nexttrack", () => {
-    if (curEpIdx + 1 < manifest.episodes.length) selectEpisode(curEpIdx + 1, true, 0);
-  });
 }
 
 player.addEventListener("timeupdate", () => {
@@ -279,7 +405,6 @@ player.addEventListener("timeupdate", () => {
     lastSavedAt = t;
     saveState({ epIdx: curEpIdx, time: Math.floor(t) });
   }
-  // Find active cue
   let found = -1;
   for (let i = 0; i < curCues.length; i++) {
     if (t >= curCues[i].start && t <= curCues[i].end + 0.55) {
@@ -297,10 +422,7 @@ player.addEventListener("timeupdate", () => {
       el.classList.add("active");
       const c = curCues[found];
       nowWordEl.textContent = `#${c.word_idx} ${c.headword}`;
-      if (c.kind === "headword") {
-        updateMediaSession(`#${c.word_idx} ${c.headword}`, manifest.episodes[curEpIdx].title);
-      }
-      if (autoScroll) {
+      if (autoScroll && !document.hidden) {
         el.scrollIntoView({ behavior: "smooth", block: "center" });
       }
     }
@@ -313,13 +435,16 @@ player.addEventListener("ended", () => {
     timerStatusEl.textContent = "本集已播完，晚安";
     return;
   }
-  // Auto-advance through themed episodes 0..4, don't jump into full compilation automatically
-  if (curEpIdx + 1 < manifest.episodes.length - 1) {
+  if (!autoNext) return;
+  // 第 1~4 集播完自动无缝续播下一集（不从第 5 集跳入完整合集重复播）
+  const lastThemedIdx = manifest.episodes.length - 2;
+  if (curEpIdx < lastThemedIdx) {
     selectEpisode(curEpIdx + 1, true, 0);
   }
 });
 
 (async () => {
+  initMediaSessionHandlers();
   const resp = await fetch("manifest.json");
   manifest = await resp.json();
   document.getElementById("albumTitle").textContent = "🌙 " + manifest.album;
@@ -336,7 +461,7 @@ player.addEventListener("ended", () => {
   });
   const saved = loadState();
   const initIdx = (typeof saved.epIdx === "number" && saved.epIdx < manifest.episodes.length) ? saved.epIdx : 0;
-  await selectEpisode(initIdx, false, saved.time || 0);
+  selectEpisode(initIdx, false, saved.time || 0);
 })();
 </script>
 </body>

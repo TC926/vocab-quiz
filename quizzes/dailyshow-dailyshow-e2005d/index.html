@@ -176,7 +176,7 @@ function byId(id){ return DATA.words[id]; }
 function $(x){ return document.getElementById(x); }
 function esc(s){ return (s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
 
-/* ---------- 音频：Kokoro af_heart MP3 单实例移动端直连播放（严禁静默降级为系统机械语音） ---------- */
+/* ---------- 音频：Kokoro af_heart MP3 移动端 3 层极速预取播放（内存 Blob + CacheStorage + 题前并行预加载） ---------- */
 var AUDIO_BASE = (function(){
   try{
     var p = window.location.pathname || '/';
@@ -188,7 +188,82 @@ function resolveAudioUrl(u){
   if(!u || u.indexOf('data:') === 0 || /^https?:\/\//i.test(u)) return u;
   try{ return AUDIO_BASE ? new URL(u, AUDIO_BASE).href : u; }catch(e){ return u; }
 }
+var AUDIO_MEM_BLOB = {};
+var AUDIO_INFLIGHT = {};
+var AUDIO_CACHE_NAME = 'vocab-audio-v1';
+
+function fetchAudioBlob(url){
+  if(AUDIO_INFLIGHT[url]) return AUDIO_INFLIGHT[url];
+  var p = (function(){
+    var hasCache = (typeof caches !== 'undefined' && caches && caches.open);
+    if(hasCache){
+      return caches.open(AUDIO_CACHE_NAME).then(function(cache){
+        return cache.match(url).then(function(hit){
+          if(hit) return hit.blob();
+          return fetch(url, { mode: 'cors', credentials: 'omit' }).then(function(resp){
+            if(!resp || !resp.ok) throw new Error('HTTP ' + (resp ? resp.status : 0));
+            try{ cache.put(url, resp.clone()); }catch(e){}
+            return resp.blob();
+          });
+        });
+      }).catch(function(){
+        return fetch(url).then(function(resp){
+          if(!resp || !resp.ok) throw new Error('HTTP ' + (resp ? resp.status : 0));
+          return resp.blob();
+        });
+      });
+    }
+    return fetch(url).then(function(resp){
+      if(!resp || !resp.ok) throw new Error('HTTP ' + (resp ? resp.status : 0));
+      return resp.blob();
+    });
+  })().then(function(blob){
+    var bUrl = URL.createObjectURL(blob);
+    delete AUDIO_INFLIGHT[url];
+    return bUrl;
+  }).catch(function(err){
+    delete AUDIO_INFLIGHT[url];
+    throw err;
+  });
+  AUDIO_INFLIGHT[url] = p;
+  return p;
+}
+
+function prefetchText(t){
+  if(!t) return Promise.resolve(null);
+  if(AUDIO_MEM_BLOB[t]) return Promise.resolve(AUDIO_MEM_BLOB[t]);
+  var d = AUDIO_MAP[t];
+  if(!d) return Promise.resolve(null);
+  if(typeof d === 'string' && d.indexOf('data:') === 0){
+    var u0 = blobUrl(t);
+    if(u0) AUDIO_MEM_BLOB[t] = u0;
+    return Promise.resolve(u0);
+  }
+  var resolved = resolveAudioUrl(d);
+  return fetchAudioBlob(resolved).then(function(bUrl){
+    AUDIO_MEM_BLOB[t] = bUrl;
+    BLOB_MAP[t] = bUrl;
+    return bUrl;
+  }).catch(function(){ return resolved; });
+}
+
+function prefetchWord(w, full){
+  if(!w) return;
+  if(w.audio) prefetchText(w.audio);
+  if(!full) return;
+  var texts = [];
+  if(w.meanings) w.meanings.forEach(function(m){ if(m && m.en) texts.push(m.en); });
+  ['rootItems','synItems','antItems','relatedItems'].forEach(function(k){
+    if(w[k]) w[k].forEach(function(it){ if(it && it.word) texts.push(it.word); });
+  });
+  // 分批并发预取，避免抢占主词首包带宽
+  setTimeout(function(){
+    texts.forEach(function(tx){ if(AUDIO_MAP[tx]) prefetchText(tx); });
+  }, 120);
+}
+
 function blobUrl(t){
+  if(AUDIO_MEM_BLOB[t]) return AUDIO_MEM_BLOB[t];
   if(Object.prototype.hasOwnProperty.call(BLOB_MAP,t)) return BLOB_MAP[t];
   var d = AUDIO_MAP[t]; if(!d) return null;
   if(typeof d === 'string' && d.indexOf('data:') !== 0){
@@ -200,6 +275,7 @@ function blobUrl(t){
     var b64 = d.split(',')[1]||''; var bin = atob(b64); var arr = new Uint8Array(bin.length);
     for(var i=0;i<bin.length;i++) arr[i]=bin.charCodeAt(i);
     BLOB_MAP[t] = URL.createObjectURL(new Blob([arr],{type:'audio/mpeg'}));
+    AUDIO_MEM_BLOB[t] = BLOB_MAP[t];
     return BLOB_MAP[t];
   }catch(e){ return null; }
 }
@@ -226,42 +302,51 @@ function showAudioToast(msg){
   if(audioToastTimer) clearTimeout(audioToastTimer);
   audioToastTimer = setTimeout(function(){ el.style.opacity = '0'; }, 2600);
 }
+function playSrcNow(u, targetRate, seq){
+  try{
+    sharedAudio.onloadedmetadata = function(){
+      if(seq === audioPlaySeq){ try{ sharedAudio.playbackRate = targetRate; }catch(e){} }
+    };
+    sharedAudio.onerror = function(){
+      if(seq !== audioPlaySeq) return;
+      showAudioToast('⚠️ Kokoro 音频加载失败，请检查网络或重按 🔊');
+    };
+    if(sharedAudio.src !== u){
+      sharedAudio.src = u;
+    }else{
+      try{ sharedAudio.currentTime = 0; }catch(e){}
+    }
+    sharedAudio.playbackRate = targetRate;
+    curAudio = sharedAudio;
+    var p = sharedAudio.play();
+    if(p && p.catch){
+      p.catch(function(err){
+        if(seq !== audioPlaySeq) return;
+        if(err && err.name === 'AbortError') return;
+        if(err && err.name === 'NotAllowedError'){
+          showAudioToast('🔇 浏览器拦截自动播放，请轻点 🔊 听 Kokoro 真人发音');
+        }else{
+          showAudioToast('⚠️ 音频暂无法播放（' + (err && err.name ? err.name : '网络错误') + '），请重按 🔊');
+        }
+      });
+    }
+  }catch(e){
+    showAudioToast('⚠️ 音频播放异常，请重按 🔊');
+  }
+}
 function play(text, rate){
   stopAudio();
+  var targetRate = rate || 1.0;
+  var seq = ++audioPlaySeq;
+  if(AUDIO_MEM_BLOB[text]){
+    playSrcNow(AUDIO_MEM_BLOB[text], targetRate, seq);
+    return;
+  }
   var u = blobUrl(text);
   if(u){
-    var seq = ++audioPlaySeq;
-    var targetRate = rate || 1.0;
-    try{
-      sharedAudio.onloadedmetadata = function(){
-        if(seq === audioPlaySeq){ try{ sharedAudio.playbackRate = targetRate; }catch(e){} }
-      };
-      sharedAudio.onerror = function(){
-        if(seq !== audioPlaySeq) return;
-        showAudioToast('⚠️ Kokoro 音频加载失败，请检查代理或重按 🔊');
-      };
-      if(sharedAudio.src !== u){
-        sharedAudio.src = u;
-      }else{
-        try{ sharedAudio.currentTime = 0; }catch(e){}
-      }
-      sharedAudio.playbackRate = targetRate;
-      curAudio = sharedAudio;
-      var p = sharedAudio.play();
-      if(p && p.catch){
-        p.catch(function(err){
-          if(seq !== audioPlaySeq) return;
-          if(err && err.name === 'AbortError') return;
-          if(err && err.name === 'NotAllowedError'){
-            showAudioToast('🔇 浏览器拦截自动播放，请轻点 🔊 听 Kokoro 真人发音');
-          }else{
-            showAudioToast('⚠️ 音频暂无法播放（' + (err && err.name ? err.name : '网络错误') + '），请重按 🔊');
-          }
-        });
-      }
-    }catch(e){
-      showAudioToast('⚠️ 音频播放异常，请重按 🔊');
-    }
+    // 优先直连播放保住移动端用户手势，同时后台写入内存 Blob + CacheStorage 供复听秒响
+    playSrcNow(u, targetRate, seq);
+    prefetchText(text);
     return;
   }
   showAudioToast('ℹ️ 该词条暂无 Kokoro 音频');
@@ -912,6 +997,271 @@ renderStart();
 syncInit();
 </script>
 
-<div id="back-to-vocab-hub" style="position:fixed;right:14px;bottom:14px;z-index:9999;"><a href="../../" style="display:inline-block;padding:8px 14px;border-radius:999px;background:rgba(15,23,42,0.86);color:#fff;font-size:13px;font-weight:600;text-decoration:none;box-shadow:0 4px 12px rgba(0,0,0,0.22);backdrop-filter:blur(6px);">← 全部词单</a></div>
+<div id="back-to-vocab-hub" style="position:fixed;right:14px;bottom:14px;z-index:9999;display:flex;gap:8px;align-items:center;">
+  <button id="vq-cloud-btn" type="button" style="padding:8px 12px;border-radius:999px;border:1px solid rgba(56,189,248,0.45);background:rgba(15,23,42,0.9);color:#7dd3fc;font-size:12px;font-weight:600;cursor:pointer;box-shadow:0 4px 12px rgba(0,0,0,0.25);backdrop-filter:blur(6px);">☁️ 云同步</button>
+  <a href="../../" style="display:inline-block;padding:8px 14px;border-radius:999px;background:rgba(15,23,42,0.88);color:#fff;font-size:13px;font-weight:600;text-decoration:none;box-shadow:0 4px 12px rgba(0,0,0,0.22);backdrop-filter:blur(6px);">← 全部词单</a>
+</div>
+<script>
+(function(){
+  /* ===== 1) 智能前瞻预取：开页预热前 5 词；每题渲染时并行预取本题全部例句/延伸词 + 后续 4 题主词 ===== */
+  if(typeof window.next === 'function' && typeof prefetchWord === 'function'){
+    var _origNext = window.next;
+    window.next = function(){
+      var res = _origNext.apply(this, arguments);
+      try{
+        if(window.S && S.curId != null){
+          prefetchWord(byId(S.curId), true);
+          if(S.queue && S.queue.length){
+            S.queue.slice(0, 4).forEach(function(id){ prefetchWord(byId(id), false); });
+          }
+        }
+      }catch(e){}
+      return res;
+    };
+  }
+  try{
+    if(window.DATA && DATA.words && typeof prefetchWord === 'function'){
+      setTimeout(function(){
+        DATA.words.slice(0, 5).forEach(function(w){ prefetchWord(w, false); });
+      }, 300);
+    }
+  }catch(e){}
+
+  /* ===== 2) 私有仓库双向云同步（TC926/antigravity-docs/sync/vocab_state.json，Token 仅存本机 localStorage） ===== */
+  var PAT_KEY = 'vq_gh_pat';
+  var API_URL = 'https://api.github.com/repos/TC926/antigravity-docs/contents/sync/vocab_state.json';
+  var btn = document.getElementById('vq-cloud-btn');
+  var syncTimer = null;
+  var lastSha = null;
+  var isApplyingRemote = false;
+
+  // 支持一次性 #sync=<PAT> 链接自动绑定并立刻清除地址栏 hash
+  try{
+    if(location.hash && location.hash.indexOf('#sync=') === 0){
+      var tok = decodeURIComponent(location.hash.slice(6)).trim();
+      if(tok){
+        localStorage.setItem(PAT_KEY, tok);
+        history.replaceState(null, '', location.pathname + location.search);
+      }
+    }
+  }catch(e){}
+
+  function getPat(){ try{ return (localStorage.getItem(PAT_KEY) || '').trim(); }catch(e){ return ''; } }
+  function setBtn(txt, color){
+    if(!btn) return;
+    btn.textContent = txt;
+    btn.style.color = color || '#7dd3fc';
+  }
+  function b64DecodeUtf8(b64){
+    var bin = atob(b64.replace(/\s+/g, ''));
+    var bytes = new Uint8Array(bin.length);
+    for(var i=0;i<bin.length;i++) bytes[i] = bin.charCodeAt(i);
+    return new TextDecoder('utf-8').decode(bytes);
+  }
+  function b64EncodeUtf8(str){
+    var bytes = new TextEncoder().encode(str);
+    var bin = '';
+    for(var i=0;i<bytes.length;i++) bin += String.fromCharCode(bytes[i]);
+    return btoa(bin);
+  }
+  function uniq(arr){
+    var out = [], seen = {};
+    (arr || []).forEach(function(x){
+      var k = String(x || '').trim();
+      if(k && !seen[k]){ seen[k] = 1; out.push(k); }
+    });
+    return out;
+  }
+
+  function fetchCloudState(pat){
+    return fetch(API_URL + '?t=' + Date.now(), {
+      headers: { 'Authorization': 'Bearer ' + pat, 'Accept': 'application/vnd.github+json' }
+    }).then(function(r){
+      if(r.status === 404) return { sha: null, state: { familiar_words: [], familiar_removed: [], quizzes: {} } };
+      if(!r.ok) throw new Error('HTTP ' + r.status);
+      return r.json().then(function(j){
+        lastSha = j.sha || null;
+        var st = JSON.parse(b64DecodeUtf8(j.content || 'e30='));
+        if(!st || typeof st !== 'object') st = {};
+        st.familiar_words = st.familiar_words || [];
+        st.familiar_removed = st.familiar_removed || [];
+        st.quizzes = st.quizzes || {};
+        return { sha: lastSha, state: st };
+      });
+    });
+  }
+
+  function applyCloudToLocal(cloud){
+    if(!window.DATA || typeof loadStore !== 'function' || typeof saveStore !== 'function') return;
+    isApplyingRemote = true;
+    try{
+      var st = loadStore();
+      var remSet = {};
+      (cloud.familiar_removed || []).forEach(function(h){ remSet[String(h).toLowerCase()] = 1; });
+      var cloudFamLower = {};
+      (cloud.familiar_words || []).forEach(function(h){
+        var k = String(h).toLowerCase();
+        if(!remSet[k]) cloudFamLower[k] = 1;
+      });
+      var famDisps = (st.familiar || []).filter(function(d){
+        var w = DATA.words.find(function(x){ return x.disp === d; });
+        return !w || !remSet[w.head.toLowerCase()];
+      });
+      DATA.words.forEach(function(w){
+        if(cloudFamLower[w.head.toLowerCase()] && famDisps.indexOf(w.disp) === -1){
+          famDisps.push(w.disp);
+        }
+      });
+      st.familiar = uniq(famDisps);
+
+      var qRemote = (cloud.quizzes || {})[DATA.title];
+      if(qRemote && typeof qRemote === 'object'){
+        var localResetAt = st.resetAt || 0;
+        var remoteResetAt = qRemote.resetAt || 0;
+        if(remoteResetAt > localResetAt){
+          st.mastered = uniq(qRemote.mastered || []);
+          st.resetAt = remoteResetAt;
+        }else if(localResetAt > remoteResetAt){
+          // 保留本地新一轮重置后的 mastered
+        }else{
+          st.mastered = uniq((st.mastered || []).concat(qRemote.mastered || []));
+        }
+        if(Array.isArray(qRemote.lastWrong) && (!st.updatedAt || (qRemote.updatedAt || 0) > st.updatedAt)){
+          st.lastWrong = qRemote.lastWrong;
+          if(qRemote.lastAcc != null) st.lastAcc = qRemote.lastAcc;
+        }
+      }
+      saveStore(st);
+      if(typeof renderStart === 'function' && (!window.S || !S.curId)){
+        try{ renderStart(); }catch(e){}
+      }
+    }finally{
+      isApplyingRemote = false;
+    }
+  }
+
+  function pushLocalToCloud(){
+    var pat = getPat();
+    if(!pat || !window.DATA || typeof loadStore !== 'function') return;
+    setBtn('☁️ 同步中…', '#fde047');
+    fetchCloudState(pat).then(function(res){
+      var cloud = res.state;
+      var st = loadStore();
+      var localFamHeads = (st.familiar || []).map(function(d){
+        var w = DATA.words.find(function(x){ return x.disp === d; });
+        return w ? w.head : d;
+      });
+      var localRemHeads = (st.famDelPending || []).slice();
+      var remSet = {};
+      uniq((cloud.familiar_removed || []).concat(localRemHeads)).forEach(function(h){ remSet[h.toLowerCase()] = 1; });
+      // 如果本地重新标了熟悉，则从 tombstone 移除
+      localFamHeads.forEach(function(h){ delete remSet[h.toLowerCase()]; });
+
+      var mergedFam = uniq((cloud.familiar_words || []).concat(localFamHeads)).filter(function(h){
+        return !remSet[h.toLowerCase()];
+      });
+      cloud.familiar_words = mergedFam.sort();
+      cloud.familiar_removed = Object.keys(remSet).sort();
+
+      var qPrev = (cloud.quizzes || {})[DATA.title] || {};
+      var localResetAt = st.resetAt || 0;
+      var remoteResetAt = qPrev.resetAt || 0;
+      var mergedMastered = (localResetAt > remoteResetAt)
+        ? uniq(st.mastered || [])
+        : uniq((qPrev.mastered || []).concat(st.mastered || []));
+
+      cloud.quizzes[DATA.title] = {
+        mastered: mergedMastered,
+        lastWrong: st.lastWrong || qPrev.lastWrong || [],
+        lastAcc: st.lastAcc != null ? st.lastAcc : qPrev.lastAcc,
+        resetAt: Math.max(localResetAt, remoteResetAt),
+        updatedAt: Date.now()
+      };
+      cloud.updated_at = new Date().toISOString();
+
+      var body = {
+        message: 'Sync vocab state from mobile/web',
+        content: b64EncodeUtf8(JSON.stringify(cloud, null, 2)),
+        branch: 'main'
+      };
+      if(res.sha) body.sha = res.sha;
+      return fetch(API_URL, {
+        method: 'PUT',
+        headers: {
+          'Authorization': 'Bearer ' + pat,
+          'Accept': 'application/vnd.github+json',
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify(body)
+      }).then(function(r){
+        if(!r.ok) throw new Error('PUT ' + r.status);
+        return r.json();
+      }).then(function(j){
+        lastSha = (j && j.content && j.content.sha) || lastSha;
+        applyCloudToLocal(cloud);
+        setBtn('☁️ 已同步', '#86efac');
+      });
+    }).catch(function(err){
+      setBtn('☁️ 同步失败', '#fca5a5');
+      if(typeof showAudioToast === 'function') showAudioToast('☁️ 云同步失败: ' + err.message);
+    });
+  }
+
+  function schedulePush(){
+    if(isApplyingRemote || !getPat()) return;
+    if(syncTimer) clearTimeout(syncTimer);
+    syncTimer = setTimeout(pushLocalToCloud, 1800);
+  }
+
+  // 劫持 saveStore，任何答题/掌握/已熟悉操作自动触发云端防抖同步
+  if(typeof window.saveStore === 'function'){
+    var _origSave = window.saveStore;
+    window.saveStore = function(st){
+      if(!isApplyingRemote && st && typeof st === 'object') st.updatedAt = Date.now();
+      var r = _origSave.apply(this, arguments);
+      schedulePush();
+      return r;
+    };
+  }
+  if(typeof window.resetMastered === 'function'){
+    var _origReset = window.resetMastered;
+    window.resetMastered = function(){
+      var r = _origReset.apply(this, arguments);
+      try{ var st = loadStore(); st.resetAt = Date.now(); _origSave(st); schedulePush(); }catch(e){}
+      return r;
+    };
+  }
+
+  if(btn){
+    btn.onclick = function(){
+      var cur = getPat();
+      if(!cur){
+        var p = prompt('首次绑定云同步：请粘贴 TC926/antigravity-docs 的 GitHub Token（仅保存在本机浏览器 localStorage，不会上传）：');
+        if(p && p.trim()){
+          localStorage.setItem(PAT_KEY, p.trim());
+          pushLocalToCloud();
+        }
+        return;
+      }
+      if(confirm('已绑定云同步。点「确定」立即双向同步进度与已熟悉词；点「取消」无操作。')){
+        pushLocalToCloud();
+      }
+    };
+  }
+
+  // 页面加载时若已绑定 Token，自动拉取云端进度与熟悉词
+  if(getPat()){
+    setBtn('☁️ 拉取中…', '#fde047');
+    fetchCloudState(getPat()).then(function(res){
+      applyCloudToLocal(res.state);
+      setBtn('☁️ 已同步', '#86efac');
+    }).catch(function(){
+      setBtn('☁️ 离线', '#94a3b8');
+    });
+  }else{
+    setBtn('☁️ 绑定同步', '#7dd3fc');
+  }
+})();
+</script>
 </body>
 </html>
