@@ -26,11 +26,162 @@
 <body>
 <div class="wrap">
   <h1>🎧 英语播客词汇站</h1>
-  <p class="sub">共 2 套词单 · 按需加载音频秒开 · 最近更新 2026-12-15 00:05</p>
+  <p class="sub">共 2 套词单 · 按需加载音频秒开 · 最近更新 2026-12-16 02:47</p>
+  <div id="hub-sync-bar" style="display:flex;align-items:center;justify-content:space-between;gap:10px;background:#1e293b;border:1px solid #334155;border-radius:12px;padding:10px 14px;margin-bottom:18px;font-size:13px;">
+    <span id="hub-sync-txt" style="color:#94a3b8;">☁️ 检查云同步状态…</span>
+    <button id="hub-sync-btn" type="button" style="background:#0f172a;color:#7dd3fc;border:1px solid rgba(56,189,248,0.45);border-radius:8px;padding:6px 12px;font-size:12px;font-weight:600;cursor:pointer;">同步</button>
+  </div>
   <h2 style="font-size:18px;margin:0 0 12px;color:#f0a868;">🌙 睡前纯听词汇精讲</h2><div class="list" style="margin-bottom:26px;"><a class="card sleep-card" href="sleep/dailyshow-schumer-hilton/"><div class="meta" style="color:#f0a868;">2026-12-13 · 105 词 · 5 集+合集（57.5 分钟）· 双女声慢+原速</div><div class="title">Daily Show：舒默退休与希尔顿龙虾吐槽（睡前纯听精讲）</div><div class="cta">打开睡前纯听播放器（含同步字幕与定时）→</div></a></div><h2 style="font-size:18px;margin:0 0 12px;color:#38bdf8;">🎯 听音选义刷题页</h2>
   <div class="list">
-    <a class="card" href="quizzes/dailyshow-dailyshow-93bd24/"><div class="meta">2026-12-13 · 105 词 · 938 段真人发音</div><div class="title">The Daily Show：舒默宣布退休、英伟达芯片听证与希尔顿龙虾风波 — 英语进阶词汇指南</div><div class="cta">开始刷题 →</div></a><a class="card" href="quizzes/dailyshow-dailyshow-e2005d/"><div class="meta">2026-12-06 · 127 词 · 1643 段真人发音</div><div class="title">Daily Show 黄仁勋与感恩节一周吐槽词汇测验</div><div class="cta">开始刷题 →</div></a>
+    <a class="card" href="quizzes/dailyshow-dailyshow-e2005d/" data-title="Daily Show 黄仁勋与感恩节一周吐槽词汇测验" data-total="127"><div class="meta">2026-12-16 · 127 词 · 1643 段真人发音</div><div class="title">Daily Show 黄仁勋与感恩节一周吐槽词汇测验</div><div class="cta"><span class="prog">开始刷题 →</span></div></a><a class="card" href="quizzes/dailyshow-dailyshow-93bd24/" data-title="The Daily Show：舒默宣布退休、英伟达芯片听证与希尔顿龙虾风波 — 英语进阶词汇指南" data-total="105"><div class="meta">2026-12-16 · 105 词 · 938 段真人发音</div><div class="title">The Daily Show：舒默宣布退休、英伟达芯片听证与希尔顿龙虾风波 — 英语进阶词汇指南</div><div class="cta"><span class="prog">开始刷题 →</span></div></a>
   </div>
 </div>
+<script>
+(function(){
+  var PAT_KEY = 'vq_gh_pat';
+  var API_URL = 'https://api.github.com/repos/TC926/antigravity-docs/contents/sync/vocab_state.json';
+  var txt = document.getElementById('hub-sync-txt');
+  var btn = document.getElementById('hub-sync-btn');
+  var justBound = false;
+
+  try{
+    if(location.hash && location.hash.indexOf('#sync=') === 0){
+      var tok = decodeURIComponent(location.hash.slice(6)).trim();
+      if(tok){
+        localStorage.setItem(PAT_KEY, tok);
+        history.replaceState(null, '', location.pathname + location.search);
+        justBound = true;
+      }
+    }
+  }catch(e){}
+
+  function getPat(){ try{ return (localStorage.getItem(PAT_KEY) || '').trim(); }catch(e){ return ''; } }
+  function setStatus(s, c){ if(txt){ txt.textContent = s; txt.style.color = c || '#94a3b8'; } }
+  function uniq(arr){
+    var out = [], seen = {};
+    (arr || []).forEach(function(x){ var k = String(x||'').trim(); if(k && !seen[k]){ seen[k]=1; out.push(k); } });
+    return out;
+  }
+  function b64Dec(b64){
+    var bin = atob(b64.replace(/\s+/g, '')), bytes = new Uint8Array(bin.length);
+    for(var i=0;i<bin.length;i++) bytes[i] = bin.charCodeAt(i);
+    return new TextDecoder('utf-8').decode(bytes);
+  }
+  function b64Enc(str){
+    var bytes = new TextEncoder().encode(str), bin = '';
+    for(var i=0;i<bytes.length;i++) bin += String.fromCharCode(bytes[i]);
+    return btoa(bin);
+  }
+
+  function renderCardProgress(){
+    document.querySelectorAll('.card[data-title]').forEach(function(card){
+      var title = card.getAttribute('data-title');
+      var total = parseInt(card.getAttribute('data-total') || '0', 10);
+      var el = card.querySelector('.prog');
+      if(!title || !el || !total) return;
+      try{
+        var st = JSON.parse(localStorage.getItem('svq:' + title) || '{}');
+        var doneSet = {};
+        (st.mastered || []).forEach(function(x){ doneSet[x] = 1; });
+        (st.familiar || []).forEach(function(x){ doneSet[x] = 1; });
+        var done = Object.keys(doneSet).length;
+        if(done > total) done = total;
+        var rem = Math.max(0, total - done);
+        if(done > 0){
+          el.textContent = rem === 0 ? '🎉 已全部掌握 · 重新开始 →' : ('✅ 已掌握 ' + done + '/' + total + ' · 剩余 ' + rem + ' 词 →');
+          el.style.color = rem === 0 ? '#86efac' : '#7dd3fc';
+        }
+      }catch(e){}
+    });
+  }
+
+  function syncAllFromHub(){
+    var pat = getPat();
+    if(!pat){
+      setStatus('☁️ 未绑定云同步（电脑打开 http://127.0.0.1:8734/bind 获取一键绑定链接）', '#fbbf24');
+      if(btn) btn.textContent = '绑定 Token';
+      renderCardProgress();
+      return;
+    }
+    if(btn) btn.textContent = '立即同步';
+    setStatus(justBound ? '☁️ 绑定成功，正在双向合并本机与云端进度…' : '☁️ 正在同步云端进度…', '#fde047');
+    fetch(API_URL + '?t=' + Date.now(), {
+      headers: { 'Authorization': 'Bearer ' + pat, 'Accept': 'application/vnd.github+json' }
+    }).then(function(r){
+      if(r.status === 404) return { sha: null, state: { familiar_words: [], familiar_removed: [], quizzes: {} } };
+      if(!r.ok) throw new Error('HTTP ' + r.status);
+      return r.json().then(function(j){
+        var st = JSON.parse(b64Dec(j.content || 'e30='));
+        st.familiar_words = st.familiar_words || [];
+        st.familiar_removed = st.familiar_removed || [];
+        st.quizzes = st.quizzes || {};
+        return { sha: j.sha || null, state: st };
+      });
+    }).then(function(res){
+      var cloud = res.state;
+      var needPush = false;
+      var titles = {};
+      Object.keys(cloud.quizzes || {}).forEach(function(t){ titles[t] = 1; });
+      for(var i=0;i<localStorage.length;i++){
+        var k = localStorage.key(i);
+        if(k && k.indexOf('svq:') === 0) titles[k.slice(4)] = 1;
+      }
+      Object.keys(titles).forEach(function(title){
+        var localSt = {};
+        try{ localSt = JSON.parse(localStorage.getItem('svq:' + title) || '{}'); }catch(e){}
+        var remoteQ = (cloud.quizzes || {})[title] || {};
+        var lReset = localSt.resetAt || 0, rReset = remoteQ.resetAt || 0;
+        var mergedMst = lReset > rReset ? uniq(localSt.mastered || []) : (rReset > lReset ? uniq(remoteQ.mastered || []) : uniq((remoteQ.mastered || []).concat(localSt.mastered || [])));
+        if(mergedMst.length !== (remoteQ.mastered || []).length || lReset > rReset) needPush = true;
+        cloud.quizzes[title] = {
+          mastered: mergedMst,
+          lastWrong: (localSt.updatedAt || 0) > (remoteQ.updatedAt || 0) ? (localSt.lastWrong || remoteQ.lastWrong || []) : (remoteQ.lastWrong || localSt.lastWrong || []),
+          lastAcc: localSt.lastAcc != null ? localSt.lastAcc : remoteQ.lastAcc,
+          last: localSt.last || remoteQ.last || undefined,
+          resetAt: Math.max(lReset, rReset),
+          updatedAt: Math.max(localSt.updatedAt || 0, remoteQ.updatedAt || 0, Date.now())
+        };
+        localSt.mastered = mergedMst;
+        localSt.resetAt = Math.max(lReset, rReset);
+        if(cloud.quizzes[title].lastWrong) localSt.lastWrong = cloud.quizzes[title].lastWrong;
+        if(cloud.quizzes[title].last) localSt.last = cloud.quizzes[title].last;
+        try{ localStorage.setItem('svq:' + title, JSON.stringify(localSt)); }catch(e){}
+      });
+      renderCardProgress();
+      if(!needPush){
+        setStatus('✅ 云同步已就绪（全部词单自动实时同步）', '#86efac');
+        return;
+      }
+      cloud.updated_at = new Date().toISOString();
+      var body = { message: 'Sync all quizzes from hub', content: b64Enc(JSON.stringify(cloud, null, 2)), branch: 'main' };
+      if(res.sha) body.sha = res.sha;
+      return fetch(API_URL, {
+        method: 'PUT',
+        headers: { 'Authorization': 'Bearer ' + pat, 'Accept': 'application/vnd.github+json', 'Content-Type': 'application/json' },
+        body: JSON.stringify(body)
+      }).then(function(r){
+        if(!r.ok) throw new Error('PUT ' + r.status);
+        setStatus('✅ 双向合并已推送上云（本机与云端进度已一致）', '#86efac');
+      });
+    }).catch(function(err){
+      setStatus('⚠️ 云同步暂不可用：' + err.message, '#fca5a5');
+      renderCardProgress();
+    });
+  }
+
+  if(btn){
+    btn.onclick = function(){
+      if(!getPat()){
+        var p = prompt('请粘贴 TC926/antigravity-docs 的 GitHub Token（或电脑访问 http://127.0.0.1:8734/bind 一键绑定）：');
+        if(p && p.trim()){ localStorage.setItem(PAT_KEY, p.trim()); justBound = true; syncAllFromHub(); }
+      }else{
+        syncAllFromHub();
+      }
+    };
+  }
+  document.addEventListener('visibilitychange', function(){ if(document.visibilityState === 'visible' && getPat()) syncAllFromHub(); });
+  syncAllFromHub();
+})();
+</script>
 </body>
 </html>

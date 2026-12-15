@@ -996,6 +996,141 @@ document.addEventListener('keydown', function(e){
 renderStart();
 syncInit();
 </script>
+<script id="vq-local-progress-sync">
+(function(){
+  if(location.protocol !== 'file:' && location.hostname !== '127.0.0.1' && location.hostname !== 'localhost') return;
+  if(!window.DATA || typeof loadStore !== 'function' || typeof saveStore !== 'function') return;
+  var isApplying = false;
+  var pushTimer = null;
+  var lastPull = 0;
+
+  function uniq(arr){
+    var out = [], seen = {};
+    (arr || []).forEach(function(x){ var k = String(x||'').trim(); if(k && !seen[k]){ seen[k]=1; out.push(k); } });
+    return out;
+  }
+
+  function applyServerState(j){
+    if(!j || !j.ok) return false;
+    isApplying = true;
+    var localAhead = false;
+    try{
+      var st = loadStore();
+      var remSet = {};
+      (j.familiar_removed || []).forEach(function(h){ remSet[String(h).toLowerCase()] = 1; });
+      var famLower = {};
+      (j.familiar_words || []).forEach(function(h){
+        var k = String(h).toLowerCase();
+        if(!remSet[k]) famLower[k] = 1;
+      });
+      var famDisps = (st.familiar || []).filter(function(d){
+        var w = DATA.words.find(function(x){ return x.disp === d; });
+        return !w || !remSet[w.head.toLowerCase()];
+      });
+      DATA.words.forEach(function(w){
+        if(famLower[w.head.toLowerCase()] && famDisps.indexOf(w.disp) === -1) famDisps.push(w.disp);
+      });
+      st.familiar = uniq(famDisps);
+
+      var q = j.quiz || {};
+      var lReset = st.resetAt || 0;
+      var rReset = q.resetAt || 0;
+      var rMst = {};
+      (q.mastered || []).forEach(function(m){ rMst[m] = 1; });
+      if(lReset > rReset || (lReset === rReset && (st.mastered || []).some(function(m){ return !rMst[m]; }))){
+        localAhead = true;
+      }
+      if(rReset > lReset){
+        st.mastered = uniq(q.mastered || []);
+        st.resetAt = rReset;
+      }else if(lReset > rReset){
+        // keep local newer reset
+      }else{
+        st.mastered = uniq((st.mastered || []).concat(q.mastered || []));
+      }
+      if(Array.isArray(q.lastWrong) && (!st.updatedAt || (q.updatedAt || 0) > st.updatedAt)){
+        st.lastWrong = q.lastWrong;
+        if(q.last && typeof q.last === 'object') st.last = q.last;
+      }
+      saveStore(st);
+      if(typeof renderStart === 'function' && (!window.S || S.curId == null)){
+        try{ renderStart(); }catch(e){}
+      }
+      if(typeof syncStatus === 'function'){
+        var cloudNote = j.cloud_ok ? '（已实时联动 GitHub 云端）' : '（本机已存，联网后自动上云）';
+        syncStatus('☁️ 进度与熟悉词实时同步中 ' + cloudNote, true);
+      }
+    }finally{
+      isApplying = false;
+    }
+    return localAhead;
+  }
+
+  function pushLocalState(){
+    var st = loadStore();
+    fetch(SYNC_URL + '/state', {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain' },
+      body: JSON.stringify({
+        title: DATA.title,
+        mastered: st.mastered || [],
+        lastWrong: st.lastWrong || [],
+        last: st.last || undefined,
+        resetAt: st.resetAt || 0,
+        updatedAt: st.updatedAt || Date.now()
+      }),
+      keepalive: true
+    }).then(function(r){ return r.ok ? r.json() : null; })
+      .then(function(j){ if(j && j.ok) applyServerState(j); })
+      .catch(function(){});
+  }
+
+  function pullLocalState(pushIfAhead){
+    lastPull = Date.now();
+    fetch(SYNC_URL + '/state?title=' + encodeURIComponent(DATA.title) + '&t=' + Date.now())
+      .then(function(r){ return r.ok ? r.json() : null; })
+      .then(function(j){
+        if(!j || !j.ok) return;
+        var ahead = applyServerState(j);
+        if(pushIfAhead && ahead) pushLocalState();
+      })
+      .catch(function(){});
+  }
+
+  function scheduleLocalPush(){
+    if(isApplying) return;
+    if(pushTimer) clearTimeout(pushTimer);
+    pushTimer = setTimeout(function(){ pushTimer = null; pushLocalState(); }, 800);
+  }
+
+  var _origSave = window.saveStore;
+  window.saveStore = function(st){
+    if(!isApplying && st && typeof st === 'object') st.updatedAt = Date.now();
+    var r = _origSave.apply(this, arguments);
+    scheduleLocalPush();
+    return r;
+  };
+  if(typeof window.resetMastered === 'function'){
+    var _origReset = window.resetMastered;
+    window.resetMastered = function(){
+      var r = _origReset.apply(this, arguments);
+      try{ var st = loadStore(); st.resetAt = Date.now(); _origSave(st); pushLocalState(); }catch(e){}
+      return r;
+    };
+  }
+  document.addEventListener('visibilitychange', function(){
+    if(document.visibilityState === 'hidden'){
+      if(pushTimer){ clearTimeout(pushTimer); pushTimer = null; pushLocalState(); }
+    }else if(document.visibilityState === 'visible'){
+      if((Date.now() - lastPull) > 5000) pullLocalState(true);
+    }
+  });
+  window.addEventListener('focus', function(){
+    if((Date.now() - lastPull) > 5000) pullLocalState(true);
+  });
+  pullLocalState(true);
+})();
+</script>
 
 <div id="back-to-vocab-hub" style="position:fixed;right:14px;bottom:14px;z-index:9999;display:flex;gap:8px;align-items:center;">
   <button id="vq-cloud-btn" type="button" style="padding:8px 12px;border-radius:999px;border:1px solid rgba(56,189,248,0.45);background:rgba(15,23,42,0.9);color:#7dd3fc;font-size:12px;font-weight:600;cursor:pointer;box-shadow:0 4px 12px rgba(0,0,0,0.25);backdrop-filter:blur(6px);">☁️ 云同步</button>
@@ -1027,13 +1162,16 @@ syncInit();
     }
   }catch(e){}
 
-  /* ===== 2) 私有仓库双向云同步（TC926/antigravity-docs/sync/vocab_state.json，Token 仅存本机 localStorage） ===== */
+  /* ===== 2) 私有仓库双向实时云同步（TC926/antigravity-docs/sync/vocab_state.json，Token 仅存本机 localStorage） ===== */
   var PAT_KEY = 'vq_gh_pat';
   var API_URL = 'https://api.github.com/repos/TC926/antigravity-docs/contents/sync/vocab_state.json';
   var btn = document.getElementById('vq-cloud-btn');
   var syncTimer = null;
   var lastSha = null;
   var isApplyingRemote = false;
+  var isPushing = false;
+  var pendingPush = false;
+  var lastPullAt = 0;
 
   // 支持一次性 #sync=<PAT> 链接自动绑定并立刻清除地址栏 hash
   try{
@@ -1091,6 +1229,29 @@ syncInit();
     });
   }
 
+  function localAheadOfCloud(cloud){
+    if(!window.DATA || typeof loadStore !== 'function') return false;
+    var st = loadStore();
+    var qRemote = (cloud.quizzes || {})[DATA.title] || {};
+    var localReset = st.resetAt || 0;
+    var remoteReset = qRemote.resetAt || 0;
+    if(localReset > remoteReset) return true;
+    var remoteMst = {};
+    (qRemote.mastered || []).forEach(function(m){ remoteMst[m] = 1; });
+    if((st.mastered || []).some(function(m){ return !remoteMst[m]; })) return true;
+    var remoteFam = {};
+    (cloud.familiar_words || []).forEach(function(h){ remoteFam[String(h).toLowerCase()] = 1; });
+    var remoteRem = {};
+    (cloud.familiar_removed || []).forEach(function(h){ remoteRem[String(h).toLowerCase()] = 1; });
+    var localFamHeads = (st.familiar || []).map(function(d){
+      var w = DATA.words.find(function(x){ return x.disp === d; });
+      return (w ? w.head : d).toLowerCase();
+    });
+    if(localFamHeads.some(function(h){ return !remoteFam[h] && !remoteRem[h]; })) return true;
+    if((st.famDelPending || []).length > 0) return true;
+    return false;
+  }
+
   function applyCloudToLocal(cloud){
     if(!window.DATA || typeof loadStore !== 'function' || typeof saveStore !== 'function') return;
     isApplyingRemote = true;
@@ -1129,10 +1290,11 @@ syncInit();
         if(Array.isArray(qRemote.lastWrong) && (!st.updatedAt || (qRemote.updatedAt || 0) > st.updatedAt)){
           st.lastWrong = qRemote.lastWrong;
           if(qRemote.lastAcc != null) st.lastAcc = qRemote.lastAcc;
+          if(qRemote.last && typeof qRemote.last === 'object') st.last = qRemote.last;
         }
       }
       saveStore(st);
-      if(typeof renderStart === 'function' && (!window.S || !S.curId)){
+      if(typeof renderStart === 'function' && (!window.S || S.curId == null)){
         try{ renderStart(); }catch(e){}
       }
     }finally{
@@ -1140,9 +1302,13 @@ syncInit();
     }
   }
 
-  function pushLocalToCloud(){
+  function pushLocalToCloud(attempt){
     var pat = getPat();
     if(!pat || !window.DATA || typeof loadStore !== 'function') return;
+    if(isPushing){ pendingPush = true; return; }
+    isPushing = true;
+    pendingPush = false;
+    var tryNum = attempt || 0;
     setBtn('☁️ 同步中…', '#fde047');
     fetchCloudState(pat).then(function(res){
       var cloud = res.state;
@@ -1154,7 +1320,6 @@ syncInit();
       var localRemHeads = (st.famDelPending || []).slice();
       var remSet = {};
       uniq((cloud.familiar_removed || []).concat(localRemHeads)).forEach(function(h){ remSet[h.toLowerCase()] = 1; });
-      // 如果本地重新标了熟悉，则从 tombstone 移除
       localFamHeads.forEach(function(h){ delete remSet[h.toLowerCase()]; });
 
       var mergedFam = uniq((cloud.familiar_words || []).concat(localFamHeads)).filter(function(h){
@@ -1168,12 +1333,15 @@ syncInit();
       var remoteResetAt = qPrev.resetAt || 0;
       var mergedMastered = (localResetAt > remoteResetAt)
         ? uniq(st.mastered || [])
-        : uniq((qPrev.mastered || []).concat(st.mastered || []));
+        : (remoteResetAt > localResetAt
+          ? uniq(qPrev.mastered || [])
+          : uniq((qPrev.mastered || []).concat(st.mastered || [])));
 
       cloud.quizzes[DATA.title] = {
         mastered: mergedMastered,
         lastWrong: st.lastWrong || qPrev.lastWrong || [],
         lastAcc: st.lastAcc != null ? st.lastAcc : qPrev.lastAcc,
+        last: st.last || qPrev.last || undefined,
         resetAt: Math.max(localResetAt, remoteResetAt),
         updatedAt: Date.now()
       };
@@ -1192,25 +1360,57 @@ syncInit();
           'Accept': 'application/vnd.github+json',
           'Content-Type': 'application/json'
         },
-        body: JSON.stringify(body)
+        body: JSON.stringify(body),
+        keepalive: true
       }).then(function(r){
+        if(r.status === 409 && tryNum < 1){
+          isPushing = false;
+          return pushLocalToCloud(tryNum + 1);
+        }
         if(!r.ok) throw new Error('PUT ' + r.status);
-        return r.json();
-      }).then(function(j){
-        lastSha = (j && j.content && j.content.sha) || lastSha;
-        applyCloudToLocal(cloud);
-        setBtn('☁️ 已同步', '#86efac');
+        return r.json().then(function(j){
+          lastSha = (j && j.content && j.content.sha) || lastSha;
+          lastPullAt = Date.now();
+          if(st.famDelPending && st.famDelPending.length){
+            isApplyingRemote = true;
+            try{ var s2 = loadStore(); s2.famDelPending = []; saveStore(s2); }finally{ isApplyingRemote = false; }
+          }
+          applyCloudToLocal(cloud);
+          setBtn('☁️ 已同步', '#86efac');
+        });
       });
     }).catch(function(err){
       setBtn('☁️ 同步失败', '#fca5a5');
       if(typeof showAudioToast === 'function') showAudioToast('☁️ 云同步失败: ' + err.message);
+    }).finally(function(){
+      isPushing = false;
+      if(pendingPush){ pendingPush = false; schedulePush(); }
+    });
+  }
+
+  function pullAndSync(forcePushIfAhead){
+    var pat = getPat();
+    if(!pat) return;
+    if(isPushing) return;
+    lastPullAt = Date.now();
+    setBtn('☁️ 拉取中…', '#fde047');
+    fetchCloudState(pat).then(function(res){
+      var ahead = forcePushIfAhead && localAheadOfCloud(res.state);
+      applyCloudToLocal(res.state);
+      if(ahead){
+        pushLocalToCloud(0);
+      }else{
+        setBtn('☁️ 已同步', '#86efac');
+      }
+    }).catch(function(){
+      setBtn('☁️ 离线', '#94a3b8');
     });
   }
 
   function schedulePush(){
     if(isApplyingRemote || !getPat()) return;
     if(syncTimer) clearTimeout(syncTimer);
-    syncTimer = setTimeout(pushLocalToCloud, 1800);
+    syncTimer = setTimeout(function(){ syncTimer = null; pushLocalToCloud(0); }, 1500);
   }
 
   // 劫持 saveStore，任何答题/掌握/已熟悉操作自动触发云端防抖同步
@@ -1232,32 +1432,39 @@ syncInit();
     };
   }
 
+  // 切回标签页/窗口时自动静默拉取云端最新进度；切走/关闭前若还有未推改动则立刻推送
+  document.addEventListener('visibilitychange', function(){
+    if(document.visibilityState === 'hidden'){
+      if(syncTimer){ clearTimeout(syncTimer); syncTimer = null; pushLocalToCloud(0); }
+    }else if(document.visibilityState === 'visible'){
+      if(getPat() && (Date.now() - lastPullAt) > 5000) pullAndSync(true);
+    }
+  });
+  window.addEventListener('focus', function(){
+    if(getPat() && (Date.now() - lastPullAt) > 5000) pullAndSync(true);
+  });
+  window.addEventListener('pagehide', function(){
+    if(syncTimer){ clearTimeout(syncTimer); syncTimer = null; pushLocalToCloud(0); }
+  });
+
   if(btn){
     btn.onclick = function(){
       var cur = getPat();
       if(!cur){
-        var p = prompt('首次绑定云同步：请粘贴 TC926/antigravity-docs 的 GitHub Token（仅保存在本机浏览器 localStorage，不会上传）：');
+        var p = prompt('首次绑定云同步：请粘贴 TC926/antigravity-docs 的 GitHub Token（或直接在电脑访问 http://127.0.0.1:8734/bind 获取一键绑定链接）：');
         if(p && p.trim()){
           localStorage.setItem(PAT_KEY, p.trim());
-          pushLocalToCloud();
+          pushLocalToCloud(0);
         }
         return;
       }
-      if(confirm('已绑定云同步。点「确定」立即双向同步进度与已熟悉词；点「取消」无操作。')){
-        pushLocalToCloud();
-      }
+      pullAndSync(true);
     };
   }
 
-  // 页面加载时若已绑定 Token，自动拉取云端进度与熟悉词
+  // 页面加载时若已绑定 Token，自动拉取并在本地领先时立刻回推合并（解决首次绑定不上传旧进度问题）
   if(getPat()){
-    setBtn('☁️ 拉取中…', '#fde047');
-    fetchCloudState(getPat()).then(function(res){
-      applyCloudToLocal(res.state);
-      setBtn('☁️ 已同步', '#86efac');
-    }).catch(function(){
-      setBtn('☁️ 离线', '#94a3b8');
-    });
+    pullAndSync(true);
   }else{
     setBtn('☁️ 绑定同步', '#7dd3fc');
   }
