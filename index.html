@@ -26,7 +26,7 @@
 <body>
 <div class="wrap">
   <h1>🎧 英语播客词汇站</h1>
-  <p class="sub">共 2 套词单 · 按需加载音频秒开 · 最近更新 2026-12-16 02:47</p>
+  <p class="sub">共 2 套词单 · 按需加载音频秒开 · 最近更新 2026-12-16 03:00</p>
   <div id="hub-sync-bar" style="display:flex;align-items:center;justify-content:space-between;gap:10px;background:#1e293b;border:1px solid #334155;border-radius:12px;padding:10px 14px;margin-bottom:18px;font-size:13px;">
     <span id="hub-sync-txt" style="color:#94a3b8;">☁️ 检查云同步状态…</span>
     <button id="hub-sync-btn" type="button" style="background:#0f172a;color:#7dd3fc;border:1px solid rgba(56,189,248,0.45);border-radius:8px;padding:6px 12px;font-size:12px;font-weight:600;cursor:pointer;">同步</button>
@@ -43,15 +43,21 @@
   var txt = document.getElementById('hub-sync-txt');
   var btn = document.getElementById('hub-sync-btn');
   var justBound = false;
+  var authFailed = false;
 
   try{
+    var rawTok = '';
     if(location.hash && location.hash.indexOf('#sync=') === 0){
-      var tok = decodeURIComponent(location.hash.slice(6)).trim();
-      if(tok){
-        localStorage.setItem(PAT_KEY, tok);
-        history.replaceState(null, '', location.pathname + location.search);
-        justBound = true;
-      }
+      rawTok = decodeURIComponent(location.hash.slice(6));
+    }else if(location.search){
+      var mQ = location.search.match(/[?&]sync=([^&]+)/);
+      if(mQ) rawTok = decodeURIComponent(mQ[1]);
+    }
+    var tok = rawTok.replace(/[^A-Za-z0-9_\-]/g, '');
+    if(tok){
+      localStorage.setItem(PAT_KEY, tok);
+      history.replaceState(null, '', location.pathname);
+      justBound = true;
     }
   }catch(e){}
 
@@ -164,16 +170,23 @@
         setStatus('✅ 双向合并已推送上云（本机与云端进度已一致）', '#86efac');
       });
     }).catch(function(err){
-      setStatus('⚠️ 云同步暂不可用：' + err.message, '#fca5a5');
+      if(err && /401|403/.test(String(err.message || ''))){
+        authFailed = true;
+        setStatus('⚠️ Token 无效或被截断（' + err.message + '），请点右侧「重绑 Token」粘贴新 Token', '#fca5a5');
+        if(btn) btn.textContent = '重绑 Token';
+      }else{
+        setStatus('⚠️ 云同步暂不可用：' + err.message, '#fca5a5');
+      }
       renderCardProgress();
     });
   }
 
   if(btn){
     btn.onclick = function(){
-      if(!getPat()){
-        var p = prompt('请粘贴 TC926/antigravity-docs 的 GitHub Token（或电脑访问 http://127.0.0.1:8734/bind 一键绑定）：');
-        if(p && p.trim()){ localStorage.setItem(PAT_KEY, p.trim()); justBound = true; syncAllFromHub(); }
+      if(!getPat() || authFailed){
+        var p = prompt((authFailed ? '当前 Token 失效（401），请粘贴新的' : '请粘贴') + ' TC926/antigravity-docs 的 GitHub Token：');
+        var clean = (p || '').replace(/[^A-Za-z0-9_\-]/g, '');
+        if(clean){ authFailed = false; localStorage.setItem(PAT_KEY, clean); justBound = true; syncAllFromHub(); }
       }else{
         syncAllFromHub();
       }

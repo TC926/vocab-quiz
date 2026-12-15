@@ -1173,14 +1173,19 @@ syncInit();
   var pendingPush = false;
   var lastPullAt = 0;
 
-  // 支持一次性 #sync=<PAT> 链接自动绑定并立刻清除地址栏 hash
+  // 支持一次性 #sync=<PAT> 或 ?sync=<PAT> 链接自动绑定并立刻清除地址栏
   try{
+    var rawTok = '';
     if(location.hash && location.hash.indexOf('#sync=') === 0){
-      var tok = decodeURIComponent(location.hash.slice(6)).trim();
-      if(tok){
-        localStorage.setItem(PAT_KEY, tok);
-        history.replaceState(null, '', location.pathname + location.search);
-      }
+      rawTok = decodeURIComponent(location.hash.slice(6));
+    }else if(location.search){
+      var mQ = location.search.match(/[?&]sync=([^&]+)/);
+      if(mQ) rawTok = decodeURIComponent(mQ[1]);
+    }
+    var tok = rawTok.replace(/[^A-Za-z0-9_\-]/g, '');
+    if(tok){
+      localStorage.setItem(PAT_KEY, tok);
+      history.replaceState(null, '', location.pathname);
     }
   }catch(e){}
 
@@ -1380,7 +1385,12 @@ syncInit();
         });
       });
     }).catch(function(err){
-      setBtn('☁️ 同步失败', '#fca5a5');
+      if(err && /401|403/.test(String(err.message || ''))){
+        authFailed = true;
+        setBtn('☁️ 重绑Token', '#fca5a5');
+      }else{
+        setBtn('☁️ 同步失败', '#fca5a5');
+      }
       if(typeof showAudioToast === 'function') showAudioToast('☁️ 云同步失败: ' + err.message);
     }).finally(function(){
       isPushing = false;
@@ -1447,13 +1457,16 @@ syncInit();
     if(syncTimer){ clearTimeout(syncTimer); syncTimer = null; pushLocalToCloud(0); }
   });
 
+  var authFailed = false;
   if(btn){
     btn.onclick = function(){
       var cur = getPat();
-      if(!cur){
-        var p = prompt('首次绑定云同步：请粘贴 TC926/antigravity-docs 的 GitHub Token（或直接在电脑访问 http://127.0.0.1:8734/bind 获取一键绑定链接）：');
-        if(p && p.trim()){
-          localStorage.setItem(PAT_KEY, p.trim());
+      if(!cur || authFailed){
+        var p = prompt((authFailed ? '当前 Token 失效（401），请粘贴新的' : '首次绑定云同步：请粘贴') + ' TC926/antigravity-docs 的 GitHub Token：');
+        var clean = (p || '').replace(/[^A-Za-z0-9_\-]/g, '');
+        if(clean){
+          authFailed = false;
+          localStorage.setItem(PAT_KEY, clean);
           pushLocalToCloud(0);
         }
         return;
